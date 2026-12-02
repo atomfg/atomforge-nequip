@@ -1,34 +1,47 @@
 from atomforge_core.env.env import EnvironmentSpec
 from atomforge_core.env.factory import DependencySummary, EnvironmentFactory
 
-from atomforge_nequip.spec import TorchLJ
+from atomforge_nequip.spec import NequIP
 
-# The worker environment. These are the model's real dependencies; the host never
-# installs them. "tested" pins what the plugin is tested against, "latest" lets
-# users opt into newer versions. numpy is listed because ModelResult holds numpy
-# arrays and torch does not require numpy. Its pin must also exist on the
-# CPU-only torch index that CI uses, which mirrors numpy with some delay.
-TESTED_REQUIREMENTS = ("torch==2.15.0", "numpy==2.5.4")
-LATEST_REQUIREMENTS = ("torch>=2.15.0", "numpy>=2.5.4")
+# nequip-allegro brings nequip; both are listed so that the versions in
+# provenance and the cache key are pinned explicitly. numpy is listed because
+# ModelResult holds numpy arrays. filelock (a dependency of torch) guards the
+# compile cache. AOTInductor on CPU needs a C++ compiler on the machine.
+TESTED_REQUIREMENTS = (
+    "nequip==0.19.2",
+    "nequip-allegro==0.8.3",
+    "torch==2.15.0",
+    "numpy==2.5.4",
+    "ase==3.30.0",
+)
+LATEST_REQUIREMENTS = (
+    "nequip>=0.19.2",
+    "nequip-allegro>=0.8.3",
+    "torch>=2.15.0",
+    "numpy>=2.5.4",
+    "ase>=3.30.0",
+)
+
+# Matbench Discovery evaluated the models on Python 3.14. The cap on latest:
+# torch 2.15 has no wheels for CPython 3.15.
+TESTED_PYTHON = "==3.14.*"
+LATEST_PYTHON = ">=3.12,<3.15"
 
 ENVIRONMENT_PROFILES = {
     "tested": EnvironmentSpec(
-        name="torch-lj", python="==3.12.*", requirements=TESTED_REQUIREMENTS
+        name="nequip", python=TESTED_PYTHON, requirements=TESTED_REQUIREMENTS
     ),
     "latest": EnvironmentSpec(
-        name="torch-lj", python=">=3.12", requirements=LATEST_REQUIREMENTS
+        name="nequip", python=LATEST_PYTHON, requirements=LATEST_REQUIREMENTS
     ),
 }
 
 
-class TorchLJEnvironmentFactory(EnvironmentFactory[TorchLJ]):
-    # Every requirement and Python version that build() can return must be declared
-    # here. The contracts check this.
+class NequIPEnvironmentFactory(EnvironmentFactory[NequIP]):
     dependency_summary = DependencySummary(
         possible_requirements=TESTED_REQUIREMENTS + LATEST_REQUIREMENTS,
-        possible_python=("==3.12.*", ">=3.12"),
+        possible_python=(TESTED_PYTHON, LATEST_PYTHON),
     )
 
-    def build(self, spec: TorchLJ) -> EnvironmentSpec:
-        # Must be deterministic in the spec. Do not inspect the machine here.
+    def build(self, spec: NequIP) -> EnvironmentSpec:
         return ENVIRONMENT_PROFILES[spec.environment_profile]

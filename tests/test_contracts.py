@@ -1,56 +1,61 @@
-"""The atomforge-testing contracts: check that the plugin is wired the way atomforge
-expects. Add one test class per model in the plugin.
+"""The atomforge-testing contracts for the nequip kind.
 
     uv run pytest                            # wiring
     uv run pytest --atomforge-environment    # + the model environment resolves
     uv run pytest --atomforge-runtime        # + runs the model
 
-The runtime run also compares the model's results with the references in
-tests/test_contracts/; a missing one is recorded on the first run.
+The case's spec is NequIP-OAM-S-0.1 (the smallest package, 3 MB), compiled
+with AOTInductor. A second class runs it eagerly. --atomforge-all-variants
+runs all seven models (about 650 MB of packages, and one compile each).
 """
 
-import json
+import shutil
 from pathlib import Path
 
 from atomforge_core.model.weights import LocalWeights
 from atomforge_core.resources.resource_models import ExecutionResources
-from atomforge_testing import ModelManifestCase, ModelPluginContract, structures
+from atomforge_testing import ModelManifestCase, ModelPluginContract
 
-from atomforge_nequip.manifest import torch_lj_manifest
+from atomforge_nequip.cache import fetch_package
+from atomforge_nequip.definitions import MODELS
+from atomforge_nequip.manifest import nequip_manifest
 
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
-def torch_lj_spec_factory(model_cls):
-    # One representative, valid spec for the contracts to use. sigma puts the
-    # shortest pair of the ethanol physics structure (the O-H bond) near the
-    # minimum, so forces and curvature are of the size real models give.
-    return model_cls(epsilon=1.0, sigma=0.8)
+def compiled_spec(model_cls):
+    return model_cls(model="NequIP-OAM-S-0.1", compile="aotinductor")
 
 
-def torch_lj_local_weights(spec, directory: Path) -> LocalWeights:
-    # Writes the variant's own parameters as local weights, for the contract
-    # that checks they give the same results as the spec itself. A real plugin
-    # writes its checkpoint format (this runs in the test process, so the
-    # provider package may be needed in the test dependencies), for example
-    # by saving the pretrained model it downloads.
-    path = directory / "torch-lj.json"
-    path.write_text(json.dumps({"epsilon": spec.epsilon, "sigma": spec.sigma}))
+def eager_spec(model_cls):
+    return model_cls(model="NequIP-OAM-S-0.1", compile="eager")
+
+
+def nequip_local_weights(spec, directory: Path) -> LocalWeights:
+    # The variant's own published package, from the plugin's cache (urllib
+    # and filelock only, so it runs in the test process).
+    published = MODELS[spec.model]
+    path = directory / f"{spec.model}.nequip.zip"
+    shutil.copyfile(fetch_package(published.url, published.sha256), path)
     return LocalWeights(path)
 
 
-class TestTorchLJ(ModelPluginContract):
-    manifest_case = ModelManifestCase(
-        manifest=torch_lj_manifest,
-        entry_point_name="torch_lj",
+def case(spec_factory) -> ModelManifestCase:
+    return ModelManifestCase(
+        manifest=nequip_manifest,
+        entry_point_name="nequip",
         entry_point_package="atomforge-nequip",
         pyproject_path=PYPROJECT,
-        expected_entry_point_target="atomforge_nequip.manifest:torch_lj_manifest",
-        model_spec_factory=torch_lj_spec_factory,
-        runtime_structure=structures.small_molecule(),
+        expected_entry_point_target="atomforge_nequip.manifest:nequip_manifest",
+        model_spec_factory=spec_factory,
         runtime_exec_resources=ExecutionResources(accelerator="cpu", precision="f32"),
-        # The model accepts only non-periodic structures, so the physics
-        # checks run on the molecule alone.
-        physics_structures={"molecule": structures.ethanol()},
-        local_weights_factory=torch_lj_local_weights,
+        local_weights_factory=nequip_local_weights,
     )
+
+
+class TestNequIPCompiled(ModelPluginContract):
+    manifest_case = case(compiled_spec)
+
+
+class TestNequIPEager(ModelPluginContract):
+    manifest_case = case(eager_spec)

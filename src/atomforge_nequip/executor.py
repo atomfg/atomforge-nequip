@@ -1,85 +1,160 @@
+from contextlib import contextmanager
+from pathlib import Path
+
 from atomforge_core.model.executor import ModelExecutor
 from atomforge_core.model.result import ModelResult
 from atomforge_core.property import Property
 from atomforge_core.resources.resource_models import ResolvedResources
 from atomforge_core.structure import StructureData
 
-from atomforge_nequip.resources import torch_device, torch_dtype
-from atomforge_nequip.spec import TorchLJ
+from atomforge_nequip.cache import ensure_compiled, fetch_package
+from atomforge_nequip.definitions import MODELS
+from atomforge_nequip.resources import torch_device
+from atomforge_nequip.spec import NequIP
+
+# The options passed to nequip-compile. They are part of the cache key. No
+# modifiers (accelerated kernels) yet.
+COMPILE_OPTIONS = {"mode": "aotinductor", "target": "ase", "modifiers": ()}
 
 
-class TorchLJExecutor(ModelExecutor[TorchLJ]):
-    """Runs the model. Constructed once per worker and reused for many structures.
+class NequIPExecutor(ModelExecutor[NequIP]):
+    """Loads the package (downloaded and checked against its pinned hash, or
+    the local weights, whose hash atomforge has checked), then either loads
+    the compiled model from the cache, compiling it on a miss, or builds the
+    model eagerly."""
 
-    This is the only module that imports the model's dependencies, and it does so
-    inside methods: the host imports this module to check the manifest, but torch
-    exists only in the worker environment.
-
-    Do expensive setup (loading weights, compiling) in __init__, not in compute().
-    """
-
-    def __init__(self, spec: TorchLJ, resolved_resources: ResolvedResources) -> None:
+    def __init__(self, spec: NequIP, resolved_resources: ResolvedResources) -> None:
         super().__init__(spec, resolved_resources)
         import torch
+        from nequip.integrations.ase import NequIPCalculator
 
         self._torch = torch
-        self.device = torch.device(torch_device(resolved_resources))
-        self.dtype = getattr(torch, torch_dtype(resolved_resources))
-        self.epsilon, self.sigma = self._parameters(spec)
+        self.device = torch_device(resolved_resources)
+        package, package_sha256 = self._package(spec)
+
+        if spec.compile == "eager":
+            # A private method: nequip documents only compiled models for
+            # inference, but this is how its own tools build an eager model.
+            self._calc = NequIPCalculator._from_saved_model(
+                str(package), device=self.device
+            )
+        else:
+            inputs = self._compile_inputs(package_sha256)
+            compiled = ensure_compiled(
+                inputs, lambda path: self._compile(package, path)
+            )
+            self._calc = NequIPCalculator.from_compiled_model(
+                str(compiled), device=self.device
+            )
+
+        # Loading sets nequip's global state, including torch's default dtype
+        # (float64). Read it now and set it around each compute, so that other
+        # sessions in the same worker do not change it under this one.
+        self._default_dtype = torch.get_default_dtype()
 
     @staticmethod
-    def _parameters(spec: TorchLJ) -> tuple[float, float]:
-        """The model's parameters: from the local weights when the spec has
-        them, from the spec otherwise. atomforge has checked the weights'
-        hash before the executor is made. A real model would load its
-        checkpoint format here (for example torch.load of a state dict into
-        the architecture that the spec's variant fields select)."""
-        if spec.weights is None:
-            return spec.epsilon, spec.sigma
-        import json
+    def _package(spec: NequIP) -> tuple[Path, str]:
+        if spec.weights is not None:
+            return spec.weights.path, spec.weights.sha256
+        published = MODELS[spec.model]
+        return fetch_package(published.url, published.sha256), published.sha256
 
-        parameters = json.loads(spec.weights.path.read_text())
-        return float(parameters["epsilon"]), float(parameters["sigma"])
+    def _compile_inputs(self, package_sha256: str) -> dict:
+        """Everything that determines the compiled file."""
+        import platform
+        import sys
+        from importlib.metadata import version
+
+        torch = self._torch
+        inputs = {
+            "package_sha256": package_sha256,
+            "nequip": version("nequip"),
+            "nequip-allegro": version("nequip-allegro"),
+            "torch": torch.__version__,
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+            "system": platform.system(),
+            "machine": platform.machine(),
+            # The vector instruction set inductor compiles for (AVX2, AVX512,
+            # ...), which differs between nodes of the same architecture.
+            "cpu_capability": torch.backends.cpu.get_cpu_capability(),
+            "device": self.device,
+            **{
+                key: list(value) if isinstance(value, tuple) else value
+                for key, value in COMPILE_OPTIONS.items()
+            },
+        }
+        if self.device == "cuda":
+            major, minor = torch.cuda.get_device_capability()
+            inputs["cuda_capability"] = f"{major}.{minor}"
+            inputs["cuda"] = torch.version.cuda
+        return inputs
+
+    def _compile(self, package: Path, output: Path) -> None:
+        import subprocess
+        import sys
+
+        command = [
+            sys.executable,
+            "-m",
+            "nequip.scripts.compile",
+            str(package),
+            str(output),
+            "--mode",
+            COMPILE_OPTIONS["mode"],
+            "--device",
+            self.device,
+            "--target",
+            COMPILE_OPTIONS["target"],
+        ]
+        process = subprocess.run(command, capture_output=True, text=True, check=False)
+        if process.returncode != 0:
+            raise RuntimeError(
+                "nequip-compile failed (use compile='eager' to run the model "
+                f"uncompiled):\n{process.stderr[-4000:]}"
+            )
+
+    @contextmanager
+    def _model_state(self):
+        torch = self._torch
+        dtype = torch.get_default_dtype()
+        matmul = torch.get_float32_matmul_precision()
+        torch.set_default_dtype(self._default_dtype)
+        # Strict float32: no TF32 in matrix multiplication.
+        torch.set_float32_matmul_precision("highest")
+        try:
+            yield
+        finally:
+            torch.set_default_dtype(dtype)
+            torch.set_float32_matmul_precision(matmul)
 
     def compute(
         self, structure: StructureData, properties: frozenset[Property]
     ) -> ModelResult:
-        torch = self._torch
+        import numpy as np
+        from ase import Atoms
 
-        if any(structure.pbc):
-            # A real model would handle periodic systems (and could then declare
-            # Property.STRESS, computed from the derivative with respect to strain).
-            raise NotImplementedError("torch-lj supports only non-periodic systems.")
+        if Property.STRESS in properties and not all(structure.pbc):
+            raise ValueError(
+                "stress needs a structure periodic in all three directions"
+            )
 
-        want_forces = Property.FORCES in properties
-        positions = torch.tensor(
-            structure.positions,
-            dtype=self.dtype,
-            device=self.device,
-            requires_grad=want_forces,
-        )
-
-        energy = self._energy(positions)
-
-        forces = None
-        if want_forces:
-            import numpy as np
-
-            (gradient,) = torch.autograd.grad(energy, positions)
-            # ModelResult holds a float64 numpy array whatever dtype the model
-            # ran in. astype copies, so the result does not share memory with
-            # torch.
-            forces = (-gradient).detach().cpu().numpy().astype(np.float64)
-
-        return ModelResult(
-            energy=float(energy.detach().cpu()),
-            forces=forces,
-        )
-
-    def _energy(self, positions):
-        torch = self._torch
-        n = positions.shape[0]
-        i, j = torch.triu_indices(n, n, offset=1, device=self.device)
-        r = torch.linalg.vector_norm(positions[i] - positions[j], dim=-1)
-        sr6 = (self.sigma / r) ** 6
-        return (4.0 * self.epsilon * (sr6**2 - sr6)).sum()
+        atoms = Atoms(**structure.to_ase_dict())
+        atoms.calc = self._calc
+        energy = forces = stress = None
+        with self._model_state():
+            if Property.ENERGY in properties:
+                energy = float(atoms.get_potential_energy())
+            if Property.FORCES in properties:
+                forces = np.array(atoms.get_forces(), dtype=np.float64)
+            if Property.STRESS in properties:
+                # ASE's Voigt order: xx, yy, zz, yz, xz, xy.
+                s = atoms.get_stress()
+                stress = np.array(
+                    [
+                        [s[0], s[5], s[4]],
+                        [s[5], s[1], s[3]],
+                        [s[4], s[3], s[2]],
+                    ],
+                    dtype=np.float64,
+                )
+        return ModelResult(energy=energy, forces=forces, stress=stress)
