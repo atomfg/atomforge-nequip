@@ -31,3 +31,6 @@ jobs:
       # and the compiled models.
       cache-paths: |
         ~/.atomforge/cache/nequip
+      # The CPU torch index mirrors torchmetrics only at 1.0.3, and nequip
+      # needs >=1.6: take each package at its best version across the indexes.
+      index-strategy: unsafe-best-match

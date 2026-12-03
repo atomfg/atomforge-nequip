@@ -1,13 +1,11 @@
 # Open questions
 
-- **CI index.** The reusable workflow resolves worker environments with the
-  CPU-only torch index first (`UV_INDEX`). That index mirrors `torchmetrics`
-  only at 1.0.3 and `lightning` with old versions, and uv takes a package from
-  the first index that has it, so nequip (which needs `torchmetrics>=1.6`,
-  `lightning>=2.6`) does not resolve there. Locally, against PyPI, it does.
-  Options: an index-strategy input in atomforge's `plugin-tests.yml`
-  (`UV_INDEX_STRATEGY=unsafe-best-match`), or `torch-index: ""` in this
-  plugin's workflow (PyPI's Linux torch, several GB with CUDA).
+- **CI index (settled).** The reusable workflow resolves worker environments
+  with the CPU-only torch index first (`UV_INDEX`). That index mirrors
+  `torchmetrics` only at 1.0.3, and with uv's default `first-index` strategy
+  nequip (which needs `torchmetrics>=1.6`) did not resolve in CI. The plugin's
+  workflow now sets `index-strategy: unsafe-best-match` (a new input of
+  atomforge's `plugin-tests.yml`); torch still resolves to the `+cpu` build.
 - **Compiled vs eager references.** References are named per variant, so the
   compiled and eager contract classes share them; they were recorded by the
   compiled class. The eager class passes against them, which is itself a
