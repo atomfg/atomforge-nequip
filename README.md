@@ -18,6 +18,7 @@ NequIP(model="Allegro-OAM-L-0.1", compile="eager")
 |---|---|---|
 | `model` | Variant | `NequIP-OAM-XL-0.1`, `NequIP-OAM-L-0.1` (default), `NequIP-OAM-M-0.1`, `NequIP-OAM-S-0.1`, `NequIP-MP-L-0.1`, `Allegro-OAM-L-0.1`, `Allegro-MP-L-0.1`; `None` with local weights |
 | `compile` | Setting | `"aotinductor"` (default), `"eager"` |
+| `compile_example` | Setting | `"small"` (default), `"package"`; `None` with `compile="eager"` |
 | `weights` | local weights | a `.nequip.zip` package, e.g. a fine-tuned model |
 
 `model` names the nequip.net model `mir-group/<name>:<version>`. With local
@@ -34,9 +35,20 @@ machine. The compiled file is specific to its machine, so the cache key is
 the hash of everything that determines it: the package's sha256, the nequip,
 nequip-allegro, torch and Python versions, the operating system, CPU
 architecture and vector instruction set, the device (and on CUDA its compute
-capability and CUDA version), and the compile options. If compiling fails,
+capability and CUDA version), the compile example and the compile options.
+If compiling fails,
 the call fails with nequip-compile's error; it never falls back to eager by
 itself.
+
+`nequip-compile` traces the model with an example structure. By default
+(`compile_example="small"`) the plugin passes an 8-atom diamond cell with
+every atom of type 0, which fits any package. `compile_example="package"`
+uses the training frame stored in the package, which is what
+`nequip-compile` does without `--data-path`. Both give a model that accepts
+any number of atoms, and on the same machine their results are identical.
+The package example costs far more memory to trace: compiling Allegro-MP-L
+on CPU peaked at 17 GB with it and 1.8 GB with the small example (134 s
+against 13 s, on an Apple M-series Mac).
 
 `compile="eager"` builds the model from the package on every worker start
 (18 s for NequIP-OAM-L, 75 s for XL on an Apple M5 Pro), through

@@ -18,3 +18,13 @@
   Whether to expose them as a Setting is decided with the GPU measurement.
 - **Cache growth.** Nothing removes old compiled models (e.g. after a torch
   upgrade). A cleanup command could come with the env lock record work.
+- **Compile memory (settled).** CI's first full runtime run ran out of memory
+  compiling Allegro-MP-L (a 12 GB allocation in Allegro's contraction while
+  tracing the package's 120-atom example; GitHub's runners for private repos
+  have about 7 GB). The plugin now traces with an 8-atom example by default
+  (`compile_example`), and `"package"` is tested on NequIP-OAM-S only.
+- **Compiled values across machines (settled).** The compiled values in
+  `nequip_values.json` were recorded on an arm64 Mac; CI's x86 compile of
+  NequIP-OAM-L differed from them by 1.27e-5 eV/atom, above the same-mode
+  1e-5. `test_values.py` now compares compiled results with nequip's eager
+  values at the compiled-vs-eager tolerance (1e-4 eV/atom, 1e-3 eV/Å).

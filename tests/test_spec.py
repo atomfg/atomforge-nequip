@@ -82,3 +82,28 @@ def test_every_declared_accelerator_has_a_translation():
 def test_undeclared_accelerator_is_rejected():
     with pytest.raises(ValueError, match="mps"):
         torch_device(ResolvedResources(accelerator="mps", precision="f32"))
+
+
+def test_compile_example_is_a_setting():
+    assert "compile_example" in NequIP.setting_fields()
+    assert NequIP().compile_example == "small"
+    assert (
+        NequIP(compile_example="small").scientific_payload()
+        != NequIP(compile_example="package").scientific_payload()
+    )
+
+
+def test_eager_brings_compile_example_to_none():
+    assert NequIP(compile="eager").compile_example is None
+
+
+def test_compile_example_with_eager_is_ignored_with_a_warning():
+    with pytest.warns(UserWarning, match="not compiled"):
+        spec = NequIP(compile="eager", compile_example="package")
+    assert spec.compile_example is None
+    assert spec == NequIP(compile="eager")
+
+
+def test_compiled_model_without_example_is_rejected():
+    with pytest.raises(ValidationError, match="compile_example"):
+        NequIP(compile="aotinductor", compile_example=None)

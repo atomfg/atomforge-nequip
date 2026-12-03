@@ -41,6 +41,17 @@ class NequIP(ModelSpec):
             "through a private method of nequip."
         ),
     )
+    compile_example: Annotated[Literal["small", "package"] | None, Setting] = Field(
+        default="small",
+        description=(
+            "The structure nequip-compile traces the model with: 'small', an "
+            "8-atom cell (little memory; Allegro-MP-L needs about 2 GB on "
+            "CPU), or 'package', the training frame stored in the package "
+            "(nequip-compile's own default; about 17 GB for Allegro-MP-L). "
+            "The compiled model accepts any size either way. None with "
+            "compile='eager'."
+        ),
+    )
     weights: LocalWeights | None = Field(
         default=None,
         description=(
@@ -64,8 +75,28 @@ class NequIP(ModelSpec):
             data = {**data, "model": None}
         return data
 
+    @model_validator(mode="before")
+    @classmethod
+    def canonical_compile_example(cls, data):
+        """``compile_example`` has no effect on an eager model: bring it to
+        None, so that the spec has one canonical form."""
+        if isinstance(data, dict) and data.get("compile") == "eager":
+            if data.get("compile_example") is not None:
+                warn(
+                    f"compile_example={data['compile_example']!r} is ignored: "
+                    "an eager model is not compiled."
+                )
+            data = {**data, "compile_example": None}
+        return data
+
     @model_validator(mode="after")
     def check_model_or_weights(self):
         if self.model is None and self.weights is None:
             raise ValueError("Give a model, or local weights.")
+        return self
+
+    @model_validator(mode="after")
+    def check_compile_example(self):
+        if self.compile == "aotinductor" and self.compile_example is None:
+            raise ValueError("A compiled model needs a compile_example.")
         return self
