@@ -5,14 +5,16 @@ from atomforge_nequip.spec import NequIP
 
 # nequip-allegro brings nequip; both are listed so that the versions in
 # provenance and the cache key are pinned explicitly. numpy is listed because
-# ModelResult holds numpy arrays. filelock (a dependency of torch) guards the
-# compile cache. AOTInductor on CPU needs a C++ compiler on the machine.
+# ModelResult holds numpy arrays. filelock guards the plugin's cache (torch
+# brings it too, but the worker imports it directly). AOTInductor on CPU needs
+# a C++ compiler on the machine.
 TESTED_REQUIREMENTS = (
     "nequip==0.19.2",
     "nequip-allegro==0.8.3",
     "torch==2.15.0",
     "numpy==2.5.4",
     "ase==3.30.0",
+    "filelock==4.3.2",
 )
 LATEST_REQUIREMENTS = (
     "nequip>=0.19.2",
@@ -20,6 +22,7 @@ LATEST_REQUIREMENTS = (
     "torch>=2.15.0",
     "numpy>=2.5.4",
     "ase>=3.30.0",
+    "filelock>=4.3.2",
 )
 
 # Matbench Discovery evaluated the models on Python 3.14. The cap on latest:

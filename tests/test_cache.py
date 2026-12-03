@@ -146,3 +146,24 @@ def test_package_with_another_hash_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="not the pinned"):
         cache.fetch_package(url, pinned)
     assert not cache.package_path(pinned).exists()
+
+
+def test_unpinned_package_is_stored_by_its_hash_and_fetched_once(tmp_path):
+    source = tmp_path / "served.nequip.zip"
+    source.write_bytes(b"a package")
+    url = source.as_uri()
+    path, sha256 = cache.fetch_unpinned(url)
+    assert sha256 == hashlib.sha256(b"a package").hexdigest()
+    assert path == cache.package_path(sha256)
+    assert path.read_bytes() == b"a package"
+    # Fetched once per URL: a changed file behind the same URL is not
+    # downloaded again.
+    source.write_bytes(b"changed")
+    assert cache.fetch_unpinned(url) == (path, sha256)
+
+
+def test_unpinned_failed_download_leaves_nothing(tmp_path, isolated_cache):
+    with pytest.raises(OSError):
+        cache.fetch_unpinned((tmp_path / "missing.nequip.zip").as_uri())
+    leftovers = [p for p in isolated_cache.rglob("*") if p.is_file()]
+    assert all(p.suffix == ".lock" for p in leftovers)

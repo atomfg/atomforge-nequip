@@ -57,8 +57,9 @@ against 13 s, on an Apple M-series Mac).
 The cache is `~/.atomforge/cache/nequip/`, or `$ATOMFORGE_NEQUIP_CACHE_DIR`:
 
 - `packages/<sha256>.nequip.zip`: the published packages, downloaded from
-  their versioned Zenodo records and checked against the hashes pinned in
-  `definitions.py`.
+  their versioned Zenodo records. In the `tested` profile each is checked
+  against the hash pinned in `definitions.py`.
+- `urls/`: under `latest`, which hash each download URL gave.
 - `compiled/<key>.nequip.pt2`, with `<key>.nequip.json` listing the inputs
   of the key.
 
@@ -108,10 +109,11 @@ and one compile per model.
   2026-12-02). nequip.net resolves each ID to a file in a versioned Zenodo
   record: [10.5281/zenodo.18775904](https://doi.org/10.5281/zenodo.18775904)
   (NequIP) and [10.5281/zenodo.16980200](https://doi.org/10.5281/zenodo.16980200)
-  (Allegro). The plugin downloads those files directly and checks each
-  against its pinned sha256, so the weights are pinned in both profiles and
-  nequip.net is not contacted at run time. `test_values.py` checks the pins
-  against the files nequip.net serves. Five of the models are on Matbench
+  (Allegro). In the `tested` profile the plugin downloads those files
+  directly and checks each against its pinned sha256, without contacting
+  nequip.net. In `latest` it asks nequip.net for the model ID's current file
+  and takes it unchecked, so a re-upload shows up as a failing reference.
+  `test_values.py` checks the pins against the files nequip.net serves. Five of the models are on Matbench
   Discovery (`nequip-oam-xl-0.1`, `nequip-oam-l-0.1`, `allegro-oam-l-0.1`,
   `nequip-mp-l-0.1`, `allegro-mp-l-0.1`), with these packages as their
   `checkpoint_url`.

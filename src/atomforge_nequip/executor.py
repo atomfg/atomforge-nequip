@@ -7,7 +7,7 @@ from atomforge_core.property import Property
 from atomforge_core.resources.resource_models import ResolvedResources
 from atomforge_core.structure import StructureData
 
-from atomforge_nequip.cache import ensure_compiled, fetch_package
+from atomforge_nequip.cache import ensure_compiled, fetch_package, fetch_unpinned
 from atomforge_nequip.definitions import MODELS
 from atomforge_nequip.resources import torch_device
 from atomforge_nequip.spec import NequIP
@@ -63,9 +63,19 @@ class NequIPExecutor(ModelExecutor[NequIP]):
 
     @staticmethod
     def _package(spec: NequIP) -> tuple[Path, str]:
+        """The package and its sha256. ``tested`` downloads the pinned file
+        and checks its hash; ``latest`` takes the file nequip.net currently
+        gives for the model ID, unchecked, so that a re-upload shows up as a
+        failing reference."""
         if spec.weights is not None:
             return spec.weights.path, spec.weights.sha256
         published = MODELS[spec.model]
+        if spec.environment_profile == "latest":
+            from nequip.utils.model_repository import NequIPNetAPIClient
+
+            with NequIPNetAPIClient(user_agent="atomforge-nequip") as client:
+                info = client.get_model_download_info(published.nequip_net_id)
+            return fetch_unpinned(info.artifact.download_url)
         return fetch_package(published.url, published.sha256), published.sha256
 
     def _compile_inputs(self, package_sha256: str, example: str) -> dict:

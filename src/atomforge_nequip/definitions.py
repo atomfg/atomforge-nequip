@@ -185,7 +185,9 @@ NequIPMetadata = ModelMetadata(
 
 def nequip_variant_info(spec) -> VariantInfo:
     """Declared facts about each variant. Local weights (``model=None``) are
-    the user's own package, about which nothing is known in advance."""
+    the user's own package, about which nothing is known in advance. The
+    ``tested`` profile runs the pinned file; ``latest`` whatever nequip.net
+    serves for the model ID."""
     if spec.model is None:
         return VariantInfo(description="A local .nequip.zip package.")
     published = MODELS[spec.model]
@@ -194,7 +196,12 @@ def nequip_variant_info(spec) -> VariantInfo:
         training_data=published.training_data,
         # OMat24, sAlex and MPtrj are PBE and PBE+U calculations.
         level_of_theory="PBE/PBE+U",
-        checkpoint=f"{published.url} (doi:{published.doi})",
+        checkpoint=(
+            f"{published.url} (doi:{published.doi})"
+            if spec.environment_profile == "tested"
+            else f"nequip.net:{published.nequip_net_id}, as nequip.net "
+            "resolves it at run time"
+        ),
         parameters=published.parameters,
         elements=ELEMENTS,
     )

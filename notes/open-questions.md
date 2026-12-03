@@ -28,3 +28,9 @@
   NequIP-OAM-L differed from them by 1.27e-5 eV/atom, above the same-mode
   1e-5. `test_values.py` now compares compiled results with nequip's eager
   values at the compiled-vs-eager tolerance (1e-4 eV/atom, 1e-3 eV/Å).
+- **Weights under `latest` (settled, 2026-12-03).** Following the plugin
+  skill, `tested` runs the pinned files and `latest` the file nequip.net
+  currently resolves the model ID to, unverified. Checked once by hand: for
+  NequIP-OAM-S, `latest` resolved to the pinned file and gave the same energy.
+  No contract runs the `latest` profile at runtime.
+- **filelock** is now listed in both profiles (it came only through torch).

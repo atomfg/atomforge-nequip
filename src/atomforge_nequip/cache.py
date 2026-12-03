@@ -8,7 +8,7 @@ renamed into place under a lock, so parallel workers download or compile
 once and never read a partial file.
 
 Pure Python apart from filelock, which is imported where it is used (the
-worker has it through torch), so the logic can be tested on the host.
+worker environment lists it), so the logic can be tested on the host.
 """
 
 from __future__ import annotations
@@ -99,6 +99,47 @@ def fetch_package(url: str, sha256: str) -> Path:
         finally:
             temporary.unlink(missing_ok=True)
     return target
+
+
+def _url_record(url: str) -> Path:
+    return cache_dir() / "urls" / f"{hashlib.sha256(url.encode()).hexdigest()}.json"
+
+
+def fetch_unpinned(url: str) -> tuple[Path, str]:
+    """The package at ``url`` and its sha256, for the ``latest`` profile,
+    which takes whatever file the URL serves. Downloaded once per URL (the
+    Zenodo files nequip.net resolves to are versioned), stored by its hash
+    like a pinned package, with a record of which hash the URL gave."""
+    record = _url_record(url)
+    if record.exists():
+        sha256 = json.loads(record.read_text())["sha256"]
+        if package_path(sha256).exists():
+            return package_path(sha256), sha256
+    with _lock(record):
+        if record.exists():
+            sha256 = json.loads(record.read_text())["sha256"]
+            if package_path(sha256).exists():
+                return package_path(sha256), sha256
+        download = record.with_name(f".tmp-{os.getpid()}-download.nequip.zip")
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "atomforge-nequip"}
+            )
+            with (
+                urllib.request.urlopen(request, timeout=600) as response,
+                download.open("wb") as handle,
+            ):
+                shutil.copyfileobj(response, handle, _CHUNK)
+            sha256 = file_sha256(download)
+            target = package_path(sha256)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(download, target)
+            temporary = _temporary(record)
+            temporary.write_text(json.dumps({"url": url, "sha256": sha256}))
+            os.replace(temporary, record)
+        finally:
+            download.unlink(missing_ok=True)
+    return package_path(sha256), sha256
 
 
 def ensure_compiled(

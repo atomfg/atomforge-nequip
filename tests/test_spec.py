@@ -107,3 +107,12 @@ def test_compile_example_with_eager_is_ignored_with_a_warning():
 def test_compiled_model_without_example_is_rejected():
     with pytest.raises(ValidationError, match="compile_example"):
         NequIP(compile="aotinductor", compile_example=None)
+
+
+def test_variant_info_names_the_file_each_profile_runs():
+    tested = nequip_variant_info(NequIP(model="NequIP-OAM-L-0.1"))
+    latest = nequip_variant_info(
+        NequIP(model="NequIP-OAM-L-0.1", environment_profile="latest")
+    )
+    assert MODELS["NequIP-OAM-L-0.1"].url in tested.checkpoint
+    assert "nequip.net:mir-group/NequIP-OAM-L:0.1" in latest.checkpoint
